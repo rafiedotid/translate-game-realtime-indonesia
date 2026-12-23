@@ -1,6 +1,6 @@
-# Lensora — Translate Game Real Time ke Bahasa Indonesia
+# Lensora — Translate Layar Real Time: Game, Manga, Web, Aplikasi Apa Pun
 
-Lensora adalah aplikasi Android penerjemah layar mengambang (floating overlay) untuk main game. Teks asing di layar dibaca dengan OCR dan diterjemahkan ke Bahasa Indonesia secara real time, langsung menimpa posisi teks aslinya.
+Lensora adalah aplikasi Android penerjemah layar mengambang (floating overlay): translate layar real time buat game, manga/komik, web, dan aplikasi apa pun. Teks asing di layar dibaca dengan OCR dan diterjemahkan (default ke Bahasa Indonesia, bisa pilih bahasa tujuan lain) langsung menimpa posisi teks aslinya.
 
 ![Preview desain Lensora](docs/lensora-desain.png)
 
@@ -9,12 +9,17 @@ Lensora adalah aplikasi Android penerjemah layar mengambang (floating overlay) u
 ## Fitur
 
 - Tombol mengambang yang bisa digeser di atas aplikasi/game lain
-- Ketuk tombol untuk jeda/lanjut, tekan lama untuk berhenti
+- Dua mode, pilihan tersimpan di layar utama:
+  - **Real time**: layar diterjemahkan terus; ketuk tombol untuk jeda/lanjut
+  - **Klik**: overlay diam; ketuk tombol sekali untuk tangkap + translate, ketuk lagi untuk refresh
+  - Tekan lama tombol untuk berhenti (kedua mode)
 - Tangkap layar terus-menerus dengan MediaProjection, proses maks ±2x/detik
 - OCR on-device ML Kit Text Recognition unbundled (Latin, Jepang, Korea, China) — model diunduh Play services sekali saat pertama dipakai, tidak nempel di APK
-- Translate on-device ML Kit Translate ke Bahasa Indonesia
-- Pilihan bahasa game: Otomatis, Inggris, Jepang, Korea, China
-- Hasil terjemahan menimpa teks asli dengan kotak semi-transparan
+- Pilihan mesin translate (tersimpan): ML Kit offline, Google Translate online, MyMemory online, LibreTranslate online. Mesin online butuh internet, bisa kena limit, dan otomatis fallback ke ML Kit bila gagal; LibreTranslate publik kadang wajib API key
+- Pilihan bahasa sumber: Otomatis, Inggris, Jepang, Korea, China
+- Pilihan bahasa tujuan (tersimpan, model diunduh sekali): Indonesia (default), Inggris, Jepang, Korea, China, Melayu, Arab, Spanyol, Prancis, Jerman, Rusia, Thailand, Vietnam, Hindi
+- Tombol mengambang kecil ikon lensa 48dp, nempel tepi layar, transparan sebagian saat diam, ikon pause saat jeda
+- Hasil terjemahan menimpa teks asli dengan kotak opak penuh; overlay disembunyikan sesaat tiap tangkap frame supaya OCR tidak membaca terjemahannya sendiri
 - Cache terjemahan, frame yang sama diabaikan, resolusi tangkap diperkecil agar ringan
 - Model OCR + bahasa diunduh sekali saat pertama dipakai, sesudah itu bisa offline
 - APK kecil: ±18 MB (arm64, HP 64-bit) / ±13 MB (armeabi-v7a, HP 32-bit lama), R8 minify + shrink resources
@@ -25,16 +30,18 @@ Lensora adalah aplikasi Android penerjemah layar mengambang (floating overlay) u
 1. Unduh `lensora.apk` dari halaman Release repo ini (HP lama 32-bit pakai `lensora-armeabi-v7a.apk`).
 2. Install APK (izinkan install dari sumber ini bila diminta Android).
 3. Buka Lensora, tekan **1. Izinkan tampil di atas aplikasi lain**, aktifkan izinnya.
-4. Pilih bahasa game, tekan **2. Mulai translate**, lalu izinkan rekam layar.
-5. Buka game-nya. Tombol ungu "ID" muncul mengambang; terjemahan tampil menimpa teks asli.
-6. Ketuk tombol ungu untuk jeda/lanjut, tekan lama untuk berhenti.
+4. Pilih bahasa sumber, mode (Real time/Klik), dan bahasa tujuan, tekan **2. Mulai translate**, lalu izinkan rekam layar.
+5. Buka game/manga/web/aplikasi apa pun. Tombol lensa kecil muncul mengambang di tepi layar; terjemahan tampil menimpa teks asli.
+6. Mode Real time: ketuk tombol untuk jeda/lanjut. Mode Klik: ketuk sekali untuk translate, ketuk lagi untuk refresh. Tekan lama untuk berhenti.
 
 Izin yang dibutuhkan: tampil di atas aplikasi lain (overlay), rekam layar (MediaProjection), dan notifikasi. Internet hanya untuk unduh model bahasa pertama kali.
+
+Notif mengganggu? Matikan notifikasi Lensora di Pengaturan Android — aplikasi tetap jalan, izin notifikasi tidak dipaksa. Notifikasi "Lensora berjalan" dibuat silent/minimal dengan tombol **Berhenti**; notifikasi sistem "ditampilkan di atas aplikasi lain" dari Android tidak bisa dihilangkan aplikasi. Berhenti juga bisa tekan lama tombol lensa.
 
 ## Batas jujur
 
 - APK ini dibangun dan diverifikasi strukturnya (package, permission) di mesin build, **belum diuji di HP fisik**. Bila ada kendala di HP kamu, laporkan lewat Issues.
-- Kualitas OCR bergantung pada ukuran dan kejelasan teks game; teks sangat kecil/dekoratif bisa meleset.
+- Kualitas OCR bergantung pada ukuran dan kejelasan teks; teks sangat kecil/dekoratif bisa meleset.
 - Translate real time memakai baterai lebih banyak; jeda sekitar 0,5–1 detik.
 - Beberapa game memblokir tangkap layar (layar hitam), Lensora tidak bisa menerjemahkan layar seperti itu.
 

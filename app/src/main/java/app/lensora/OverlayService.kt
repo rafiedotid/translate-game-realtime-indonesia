@@ -44,13 +44,18 @@ import kotlin.math.abs
 
 class OverlayService : Service() {
 
+    companion object { const val ACTION_STOP = "app.lensora.STOP" }
+
     private lateinit var wm: WindowManager
-    private var button: TextView? = null
+    private var button: android.widget.ImageView? = null
     private var overlay: TranslateOverlayView? = null
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var lang = "auto"
+    private var mode = "realtime"
+    private var target = "id"
+    private var engine = "mlkit"
     @Volatile private var running = true
     @Volatile private var paused = false
     @Volatile private var busy = false
@@ -72,8 +77,12 @@ class OverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         if (intent == null || projection != null) return START_NOT_STICKY
         lang = intent.getStringExtra("lang") ?: "auto"
+        mode = intent.getStringExtra("mode") ?: "realtime"
+        target = intent.getStringExtra("target") ?: "id"
+        engine = intent.getStringExtra("engine") ?: "mlkit"
         val resultCode = intent.getIntExtra("resultCode", 0)
         @Suppress("DEPRECATION")
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33)
@@ -86,7 +95,7 @@ class OverlayService : Service() {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
         screenW = metrics.widthPixels; screenH = metrics.heightPixels
-        val scale = minOf(1f, 1080f / screenW)
+        val scale = minOf(1f, 1440f / screenW)
         capW = (screenW * scale).toInt(); capH = (screenH * scale).toInt()
 
         thread = HandlerThread("capture").apply { start() }
@@ -105,24 +114,45 @@ class OverlayService : Service() {
         showOverlay()
         showButton()
         warmUpModels()
-        schedule()
+        if (mode == "click") {
+            main.post {
+                Toast.makeText(
+                    this, "Mode Klik: ketuk tombol ID buat translate",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else schedule()
         return START_NOT_STICKY
     }
 
     private fun startForegroundCompat() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel("translate", "Lensora", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("translate", "Lensora", NotificationManager.IMPORTANCE_MIN).apply {
+                setShowBadge(false)
+            }
         )
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val stop = PendingIntent.getService(
+            this, 1,
+            Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        // Silent/minimal. Notifikasi foreground service memang tidak bisa
+        // di-clear selama Lensora berjalan (aturan Android); tombol
+        // Berhenti di sini cara mematikannya dari notifikasi.
         val notif: Notification = Notification.Builder(this, "translate")
             .setContentTitle("Lensora berjalan")
-            .setContentText("Teks layar diterjemahkan ke Bahasa Indonesia")
+            .setContentText("Ketuk untuk buka aplikasi")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Berhenti", stop).build())
+            .setOngoing(false)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -133,8 +163,12 @@ class OverlayService : Service() {
         val type = if (Build.VERSION.SDK_INT >= 26)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        // FLAG_SECURE: overlay tidak ikut terekam MediaProjection.
+        // Ditambah sembunyi sesaat sebelum tangkap frame (lihat captureCycle)
+        // supaya OCR tidak pernah membaca overlay sendiri.
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_SECURE
         if (!touchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         return WindowManager.LayoutParams(w, h, type, flags, PixelFormat.TRANSLUCENT)
     }
@@ -148,55 +182,81 @@ class OverlayService : Service() {
 
     private fun showButton() {
         val density = resources.displayMetrics.density
-        val size = (56 * density).toInt()
-        val btn = TextView(this).apply {
-            text = "ID"
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#6879EF"))
-            }
-            elevation = 8f * density
+        val size = (48 * density).toInt()
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#6879EF"))
+            setStroke((1.5f * density).toInt(), Color.argb(90, 255, 255, 255))
+        }
+        val btn = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_lens)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            val pad = (11 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = circle
+            elevation = 6f * density
+            alpha = 0.9f
+            contentDescription = "Lensora"
         }
         val p = overlayParams(size, size, touchable = true)
         p.gravity = Gravity.TOP or Gravity.START
-        p.x = screenW - size - (12 * density).toInt()
-        p.y = (120 * density).toInt()
-        buttonRect = RectF(p.x.toFloat(), p.y.toFloat(), (p.x + size).toFloat(), (p.y + size).toFloat())
+        // Nempel tepi kanan sejak awal.
+        p.x = screenW - size
+        p.y = (140 * density).toInt()
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         var downAt = 0L
+        // Diam beberapa detik: tombol jadi transparan sebagian.
+        val dim = Runnable { btn.alpha = if (paused) 0.4f else 0.55f }
+        fun wake() {
+            btn.alpha = if (paused) 0.55f else 0.95f
+            main.removeCallbacks(dim)
+            main.postDelayed(dim, 3000)
+        }
         btn.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y
-                    moved = false; downAt = System.currentTimeMillis(); true
+                    moved = false; downAt = System.currentTimeMillis(); wake(); true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (e.rawX - downX).toInt(); val dy = (e.rawY - downY).toInt()
-                    if (abs(dx) + abs(dy) > 12 * density) moved = true
+                    if (abs(dx) + abs(dy) > 10 * density) moved = true
                     p.x = (startX + dx).coerceIn(0, screenW - size)
                     p.y = (startY + dy).coerceIn(0, screenH - size)
                     wm.updateViewLayout(btn, p)
-                    buttonRect = RectF(p.x.toFloat(), p.y.toFloat(), (p.x + size).toFloat(), (p.y + size).toFloat())
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    // Lepas geser: nempel ke tepi terdekat.
+                    p.x = if (p.x + size / 2 < screenW / 2) 0 else screenW - size
+                    wm.updateViewLayout(btn, p)
                     if (!moved) {
                         if (System.currentTimeMillis() - downAt > 600) {
                             Toast.makeText(this, "Translate berhenti", Toast.LENGTH_SHORT).show()
                             stopSelf()
+                        } else if (mode == "click") {
+                            if (!busy) {
+                                lastHash = 0
+                                forceNextApply = true
+                                bg.post { captureCycle() }
+                            }
                         } else {
                             paused = !paused
-                            btn.alpha = if (paused) 0.45f else 1f
-                            if (paused) { overlay?.boxes = emptyList(); overlay?.invalidate() }
+                            // Status jelas: jeda = ikon pause + abu-abu.
+                            btn.setImageResource(
+                                if (paused) R.drawable.ic_pause else R.drawable.ic_lens
+                            )
+                            circle.setColor(
+                                Color.parseColor(if (paused) "#8A8FA3" else "#6879EF")
+                            )
+                            if (paused) { overlay?.boxes = emptyList(); overlay?.invalidate(); lastBoxes = emptyList(); lastShown = "" }
                             else lastHash = 0
                             Toast.makeText(
                                 this, if (paused) "Jeda" else "Lanjut", Toast.LENGTH_SHORT
                             ).show()
                         }
                     }
+                    wake()
                     true
                 }
                 else -> false
@@ -204,6 +264,7 @@ class OverlayService : Service() {
         }
         button = btn
         wm.addView(btn, p)
+        wake()
     }
 
     private var recognizerList: List<TextRecognizer>? = null
@@ -238,7 +299,24 @@ class OverlayService : Service() {
             val t = Translation.getClient(
                 TranslatorOptions.Builder()
                     .setSourceLanguage(src)
-                    .setTargetLanguage(TranslateLanguage.INDONESIAN)
+                    .setTargetLanguage(
+                        when (target) {
+                            "en" -> TranslateLanguage.ENGLISH
+                            "ja" -> TranslateLanguage.JAPANESE
+                            "ko" -> TranslateLanguage.KOREAN
+                            "zh" -> TranslateLanguage.CHINESE
+                            "ms" -> TranslateLanguage.MALAY
+                            "ar" -> TranslateLanguage.ARABIC
+                            "es" -> TranslateLanguage.SPANISH
+                            "fr" -> TranslateLanguage.FRENCH
+                            "de" -> TranslateLanguage.GERMAN
+                            "ru" -> TranslateLanguage.RUSSIAN
+                            "th" -> TranslateLanguage.THAI
+                            "vi" -> TranslateLanguage.VIETNAMESE
+                            "hi" -> TranslateLanguage.HINDI
+                            else -> TranslateLanguage.INDONESIAN
+                        }
+                    )
                     .build()
             )
             t.downloadModelIfNeeded(DownloadConditions.Builder().build())
@@ -274,34 +352,65 @@ class OverlayService : Service() {
         bg.postDelayed(object : Runnable {
             override fun run() {
                 if (!running) return
-                if (!paused && !busy) capture()
+                if (!paused && !busy) captureCycle()
                 bg.postDelayed(this, 500)
             }
         }, 500)
     }
 
-    private fun capture() {
-        val image = try { reader?.acquireLatestImage() } catch (e: Exception) { null } ?: return
+    /**
+     * Sembunyikan SEMUA overlay (tombol + kotak terjemahan) sesaat sebelum
+     * frame diambil, tampilkan lagi begitu frame di tangan. Tanpa ini OCR
+     * membaca teks terjemahan sendiri dan hasilnya gibberish + berosilasi.
+     */
+    private fun captureCycle() {
         busy = true
-        worker.execute {
-            try {
-                val plane = image.planes[0]
-                val rowStride = plane.rowStride
-                val pixelStride = plane.pixelStride
-                val padded = Bitmap.createBitmap(
-                    rowStride / pixelStride, capH, Bitmap.Config.ARGB_8888
-                )
-                padded.copyPixelsFromBuffer(plane.buffer)
-                image.close()
-                val bitmap = Bitmap.createBitmap(padded, 0, 0, capW, capH)
-                padded.recycle()
-                process(bitmap)
-                bitmap.recycle()
-            } catch (e: Exception) {
-                try { image.close() } catch (_: Exception) {}
-            } finally {
-                busy = false
+        // Buang frame lama yang masih antre supaya yang diambil berikutnya
+        // pasti frame sesudah overlay disembunyikan.
+        try { reader?.acquireLatestImage()?.close() } catch (_: Exception) {}
+        main.post {
+            overlay?.visibility = android.view.View.INVISIBLE
+            button?.visibility = android.view.View.INVISIBLE
+        }
+        // Beri waktu kompositor menggambar layar tanpa overlay, lalu ambil
+        // frame terbaru; ulangi sebentar bila frame belum datang.
+        var tries = 0
+        fun attempt() {
+            val image = try { reader?.acquireLatestImage() } catch (_: Exception) { null }
+            if (image == null) {
+                if (++tries <= 5 && running) bg.postDelayed({ attempt() }, 60)
+                else { restoreOverlay(); busy = false }
+                return
             }
+            restoreOverlay()
+            worker.execute {
+                try {
+                    val plane = image.planes[0]
+                    val rowStride = plane.rowStride
+                    val pixelStride = plane.pixelStride
+                    val padded = Bitmap.createBitmap(
+                        rowStride / pixelStride, capH, Bitmap.Config.ARGB_8888
+                    )
+                    padded.copyPixelsFromBuffer(plane.buffer)
+                    image.close()
+                    val bitmap = Bitmap.createBitmap(padded, 0, 0, capW, capH)
+                    padded.recycle()
+                    process(bitmap)
+                    bitmap.recycle()
+                } catch (e: Exception) {
+                    try { image.close() } catch (_: Exception) {}
+                } finally {
+                    busy = false
+                }
+            }
+        }
+        bg.postDelayed({ attempt() }, 90)
+    }
+
+    private fun restoreOverlay() {
+        main.post {
+            if (!paused) overlay?.visibility = android.view.View.VISIBLE
+            button?.visibility = android.view.View.VISIBLE
         }
     }
 
@@ -315,44 +424,176 @@ class OverlayService : Service() {
         return h
     }
 
+    private data class Block(val text: String, val rect: RectF, val conf: Float)
+
+    private var candidateSig = ""
+    private var candidateSince = 0L
+    private var emptyStreak = 0
+    @Volatile private var forceNextApply = false
+    private var lastBoxes: List<Box> = emptyList()
+
+    private val indoWords = setOf(
+        "yang", "dan", "tidak", "dari", "untuk", "dengan", "adalah", "ini",
+        "itu", "atau", "pada", "dalam", "juga", "akan", "sudah", "bisa",
+        "ada", "ke", "di", "sebagai", "oleh", "lebih", "saat", "telah"
+    )
+
+    /** Buang OCR sampah: terlalu pendek, bukan huruf, mirip Bahasa
+     *  Indonesia (overlay sendiri), nama brand CamelCase, gibberish. */
+    private fun looksValid(text: String): Boolean {
+        val t = text.trim()
+        if (t.length < 3) return false
+        val letters = t.count { it.isLetter() }
+        if (letters < 3 || letters.toFloat() / t.length < 0.55f) return false
+        val words = t.lowercase().split(Regex("[^a-z\u00C0-\u024F]+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        // Teks yang sudah Bahasa Indonesia tidak perlu diterjemahkan;
+        // ini juga menyaring sisa overlay sendiri bila ada yang lolos.
+        if (target == "id" && sourceLangOf(t) == "en" && words.count { it in indoWords } >= 2) return false
+        // Satu kata CamelCase = nama brand/judul, terjemahannya ngawur.
+        if (!t.contains(' ') && t.drop(1).any { it.isUpperCase() }) return false
+        // Gibberish: kata panjang tanpa vokal masuk akal.
+        val longWords = words.filter { it.length >= 6 }
+        if (longWords.isNotEmpty() && longWords.all { w -> w.none { it in "aiueo" } }) return false
+        if (words.any { it.length > 22 }) return false
+        return true
+    }
+
+    private fun iou(a: RectF, b: RectF): Float {
+        val x = maxOf(0f, minOf(a.right, b.right) - maxOf(a.left, b.left))
+        val y = maxOf(0f, minOf(a.bottom, b.bottom) - maxOf(a.top, b.top))
+        val inter = x * y
+        if (inter <= 0f) return 0f
+        val union = a.width() * a.height() + b.width() * b.height() - inter
+        return if (union > 0f) inter / union else 0f
+    }
+
+    private fun webCode(code: String) = if (code == "zh") "zh-CN" else code
+
+    private fun httpGet(url: String): String? = try {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 4000; conn.readTimeout = 4000
+        conn.setRequestProperty("User-Agent", "Lensora/1.2")
+        if (conn.responseCode !in 200..299) null
+        else conn.inputStream.bufferedReader().use { it.readText() }
+    } catch (_: Exception) { null }
+
+    private fun httpPostJson(url: String, json: String): String? = try {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 4000; conn.readTimeout = 4000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("User-Agent", "Lensora/1.2")
+        conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        if (conn.responseCode !in 200..299) null
+        else conn.inputStream.bufferedReader().use { it.readText() }
+    } catch (_: Exception) { null }
+
+    /** Mesin online pilihan user; gagal/limit -> fallback ML Kit offline. */
+    private fun translateOnline(code: String, text: String): String? {
+        val q = java.net.URLEncoder.encode(text, "UTF-8")
+        return when (engine) {
+            "google" -> {
+                val body = httpGet(
+                    "https://translate.googleapis.com/translate_a/single" +
+                        "?client=gtx&sl=${webCode(code)}&tl=${webCode(target)}&dt=t&q=$q"
+                ) ?: return null
+                try {
+                    val segments = org.json.JSONArray(body).getJSONArray(0)
+                    buildString {
+                        for (i in 0 until segments.length()) {
+                            append(segments.getJSONArray(i).optString(0))
+                        }
+                    }.ifBlank { null }
+                } catch (_: Exception) { null }
+            }
+            "mymemory" -> {
+                val body = httpGet(
+                    "https://api.mymemory.translated.net/get?q=$q" +
+                        "&langpair=${webCode(code)}|${webCode(target)}"
+                ) ?: return null
+                try {
+                    val obj = org.json.JSONObject(body)
+                    if (obj.optString("responseStatus") != "200") null
+                    else obj.getJSONObject("responseData")
+                        .optString("translatedText").ifBlank { null }
+                } catch (_: Exception) { null }
+            }
+            "libre" -> {
+                val payload = org.json.JSONObject()
+                    .put("q", text).put("source", code)
+                    .put("target", target).put("format", "text").toString()
+                // Endpoint publik bisa menolak tanpa API key -> null,
+                // lalu fallback ML Kit (sudah ditulis jujur di UI).
+                val body = httpPostJson("https://libretranslate.com/translate", payload)
+                    ?: return null
+                try {
+                    org.json.JSONObject(body).optString("translatedText").ifBlank { null }
+                } catch (_: Exception) { null }
+            }
+            else -> null
+        }
+    }
+
+    private fun translateText(code: String, text: String): String? {
+        if (engine != "mlkit") {
+            translateOnline(code, text)?.let { return it }
+        }
+        if (code !in ready) { translatorFor(code); return null }
+        return try {
+            Tasks.await(translatorFor(code).translate(text))
+        } catch (_: Exception) { null }
+    }
+
     private fun process(bitmap: Bitmap) {
         val h = hashOf(bitmap)
         if (h == lastHash) return
         lastHash = h
-        // Tutup area overlay sendiri supaya tidak ikut terbaca OCR.
-        val canvas = Canvas(bitmap)
-        val paint = android.graphics.Paint().apply { color = Color.BLACK }
         val sx = capW.toFloat() / screenW
         val sy = capH.toFloat() / screenH
-        overlay?.boxes?.forEach { b ->
-            canvas.drawRect(
-                b.rect.left * sx, b.rect.top * sy, b.rect.right * sx, b.rect.bottom * sy, paint
-            )
-        }
-        canvas.drawRect(
-            buttonRect.left * sx, buttonRect.top * sy,
-            buttonRect.right * sx, buttonRect.bottom * sy, paint
-        )
-
         val input = InputImage.fromBitmap(bitmap, 0)
-        data class Line(val text: String, val rect: RectF)
-        val lines = mutableListOf<Line>()
+        val blocks = mutableListOf<Block>()
         for (rec in recognizers()) {
             try {
                 val result = Tasks.await(rec.process(input))
-                for (block in result.textBlocks) for (line in block.lines) {
-                    val box = line.boundingBox ?: continue
-                    val text = line.text.trim()
-                    if (text.length < 2) continue
-                    if (text.none { it.isLetter() }) continue
-                    val rect = RectF(
-                        box.left / sx, box.top / sy, box.right / sx, box.bottom / sy
-                    )
-                    val dup = lines.any { old ->
-                        RectF.intersects(old.rect, rect) &&
-                            abs(old.rect.centerX() - rect.centerX()) < rect.width() / 2
+                for (block in result.textBlocks) {
+                    // Gabung baris satu blok yang berdekatan jadi satu
+                    // terjemahan; pisah bila jarak antarbaris jauh.
+                    var groupText = StringBuilder()
+                    var groupRect: RectF? = null
+                    var groupConf = 0f; var groupLines = 0
+                    fun flush() {
+                        val r = groupRect ?: return
+                        val text = groupText.toString().trim()
+                        if (looksValid(text)) {
+                            blocks.add(Block(text, RectF(r), groupConf / maxOf(1, groupLines)))
+                        }
+                        groupText = StringBuilder(); groupRect = null
+                        groupConf = 0f; groupLines = 0
                     }
-                    if (!dup) lines.add(Line(text, rect))
+                    for (line in block.lines) {
+                        val box = line.boundingBox ?: continue
+                        val confs = line.elements.mapNotNull {
+                            try { it.confidence } catch (_: Exception) { null }
+                        }
+                        val conf = if (confs.isEmpty()) 1f else confs.average().toFloat()
+                        if (conf < 0.45f) continue
+                        val rect = RectF(
+                            box.left / sx, box.top / sy, box.right / sx, box.bottom / sy
+                        )
+                        val prev = groupRect
+                        if (prev != null &&
+                            (rect.top - prev.bottom > rect.height() * 1.6f ||
+                                rect.left > prev.right + rect.height())
+                        ) flush()
+                        if (groupText.isNotEmpty()) groupText.append(' ')
+                        groupText.append(line.text.trim())
+                        groupRect = if (groupRect == null) RectF(rect)
+                            else RectF(groupRect).apply { union(rect) }
+                        groupConf += conf; groupLines++
+                    }
+                    flush()
                 }
             } catch (_: Exception) {
                 // Model OCR unbundled belum selesai diunduh.
@@ -370,28 +611,74 @@ class OverlayService : Service() {
             }
         }
 
+        // Dedupe kotak tumpang tindih (IoU): simpan teks terpanjang.
+        val deduped = mutableListOf<Block>()
+        for (b in blocks.sortedByDescending { it.text.length }) {
+            if (deduped.none { iou(it.rect, b.rect) > 0.4f }) deduped.add(b)
+        }
+        val chosen = deduped
+            .sortedWith(compareBy({ it.rect.top }, { it.rect.left }))
+            .take(30)
+
         val boxes = mutableListOf<Box>()
-        for (line in lines.take(40)) {
-            val code = sourceLangOf(line.text)
-            val key = "$code|${line.text}"
+        for (block in chosen) {
+            val code = sourceLangOf(block.text)
+            if (code == target) continue
+            val key = "$engine|$code>$target|${block.text}"
             var translated = cache[key]
             if (translated == null) {
-                if (code !in ready) { translatorFor(code); continue }
-                translated = try {
-                    Tasks.await(translatorFor(code).translate(line.text))
-                } catch (e: Exception) { null }
+                translated = translateText(code, block.text)
                 if (translated.isNullOrBlank()) continue
                 if (cache.size > 2000) cache.clear()
                 cache[key] = translated
             }
-            if (!translated.equals(line.text, ignoreCase = true)) {
-                boxes.add(Box(line.rect, translated))
+            if (!translated.equals(block.text, ignoreCase = true)) {
+                boxes.add(Box(block.rect, translated))
             }
         }
-        val signature = boxes.joinToString("|") { "${it.rect}|${it.text}" }
-        if (signature != lastShown) {
-            lastShown = signature
-            main.post {
+        applyStable(boxes)
+    }
+
+    /**
+     * Anti berubah-ubah: hasil lama dipertahankan. Tampilan hanya diganti
+     * bila hasil baru yang sama persis terlihat 2 frame berturut-turut.
+     * Kotak dengan teks sama di posisi mirip memakai rect lama persis
+     * (cache teks+posisi) supaya tidak geser-geser. Hasil kosong tidak
+     * langsung menghapus tampilan; harus kosong 3 frame berturut-turut.
+     * Mode Klik memaksa hasil tangkapan sekali langsung tampil.
+     */
+    private fun applyStable(rawBoxes: List<Box>) {
+        // Snap ke rect lama untuk teks sama di posisi mirip.
+        val boxes = rawBoxes.map { b ->
+            val old = lastBoxes.firstOrNull {
+                it.text == b.text &&
+                    kotlin.math.abs(it.rect.centerX() - b.rect.centerX()) < 48f &&
+                    kotlin.math.abs(it.rect.centerY() - b.rect.centerY()) < 48f
+            }
+            if (old != null) Box(RectF(old.rect), b.text) else b
+        }
+        fun grid(v: Float) = (v / 8f).toInt()
+        val sig = boxes.joinToString("|") {
+            "${grid(it.rect.left)},${grid(it.rect.top)},${grid(it.rect.right)},${grid(it.rect.bottom)}:${it.text}"
+        }
+        if (sig == lastShown) { candidateSig = ""; emptyStreak = 0; return }
+        if (boxes.isEmpty() && lastBoxes.isNotEmpty() && !forceNextApply) {
+            if (++emptyStreak < 3) return
+        } else emptyStreak = 0
+        // OCR frame baru jauh lebih sedikit dari tampilan sekarang =
+        // kemungkinan frame buruk (scroll/blur); pertahankan yang lama
+        // kecuali hasil sedikit itu stabil 2 frame.
+        if (!forceNextApply && sig != candidateSig) {
+            candidateSig = sig
+            candidateSince = System.currentTimeMillis()
+            return
+        }
+        forceNextApply = false
+        lastShown = sig
+        lastBoxes = boxes
+        candidateSig = ""
+        main.post {
+            if (!paused) {
                 overlay?.boxes = boxes
                 overlay?.invalidate()
             }
