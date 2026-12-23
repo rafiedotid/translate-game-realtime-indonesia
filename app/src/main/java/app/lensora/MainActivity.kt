@@ -78,7 +78,10 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 isCheckable = true
                 isChecked = prefs.getString("lang", "auto") == code
-                setOnClickListener { prefs.edit().putString("lang", code).apply() }
+                setOnClickListener {
+                    prefs.edit().putString("lang", code).apply()
+                    ensureOcrModel(code)
+                }
             })
         }
         root.addView(group)
@@ -114,7 +117,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         root.addView(TextView(this).apply {
-            text = "Model bahasa diunduh sekali saat pertama dipakai (butuh internet). " +
+            text = "Model OCR + bahasa diunduh sekali saat pertama dipakai (butuh internet). " +
                 "Sesudah itu translate jalan di HP tanpa internet. " +
                 "Tombol ungu bisa digeser; ketuk buat jeda/lanjut, tekan lama buat berhenti."
             textSize = 13f
@@ -122,8 +125,18 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.START
         })
         setContentView(ScrollView(this).apply { addView(root) })
+        ensureOcrModel(prefs.getString("lang", "auto") ?: "auto")
         status.text = if (Settings.canDrawOverlays(this))
             "Izin tampil di atas aplikasi lain sudah aktif. Tinggal mulai."
         else "Mulai dari tombol 1."
+    }
+    private fun ensureOcrModel(lang: String) {
+        OcrModels.ensureDownloaded(
+            this, lang,
+            onDownloading = {
+                if (::status.isInitialized)
+                    status.text = "Model OCR lagi diunduh, tunggu sebentar (butuh internet)."
+            }
+        )
     }
 }

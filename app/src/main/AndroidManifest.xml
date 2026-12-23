@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:label="Lensora" android:theme="@style/Theme.Lensora" android:allowBackup="false">
+    <application android:label="Lensora" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/Theme.Lensora" android:allowBackup="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -12,5 +12,9 @@
             </intent-filter>
         </activity>
         <service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+        <!-- Model OCR unbundled: Play services mengunduhnya sekali. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr,ocr_japanese,ocr_korean,ocr_chinese" />
     </application>
 </manifest>

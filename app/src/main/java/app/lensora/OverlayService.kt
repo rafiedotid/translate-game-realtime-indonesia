@@ -37,12 +37,7 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
-import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
-import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -211,16 +206,11 @@ class OverlayService : Service() {
         wm.addView(btn, p)
     }
 
-    private fun recognizers(): List<TextRecognizer> = when (lang) {
-        "ja" -> listOf(TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()))
-        "ko" -> listOf(TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()))
-        "zh" -> listOf(TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()))
-        "en" -> listOf(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS))
-        else -> listOf(
-            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS),
-            TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
-        )
-    }
+    private var recognizerList: List<TextRecognizer>? = null
+    private var ocrToastAt = 0L
+
+    private fun recognizers(): List<TextRecognizer> =
+        recognizerList ?: OcrModels.recognizersFor(lang).also { recognizerList = it }
 
     private fun sourceLangOf(text: String): String {
         if (lang != "auto") return lang
@@ -267,6 +257,17 @@ class OverlayService : Service() {
     private fun warmUpModels() {
         val codes = if (lang == "auto") listOf("en", "ja") else listOf(lang)
         codes.forEach { translatorFor(it) }
+        OcrModels.ensureDownloaded(
+            this, lang,
+            onDownloading = {
+                main.post {
+                    Toast.makeText(
+                        this, "Model OCR lagi diunduh, tunggu sebentar",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        )
     }
 
     private fun schedule() {
@@ -354,8 +355,18 @@ class OverlayService : Service() {
                     if (!dup) lines.add(Line(text, rect))
                 }
             } catch (_: Exception) {
-            } finally {
-                rec.close()
+                // Model OCR unbundled belum selesai diunduh.
+                val now = System.currentTimeMillis()
+                if (now - ocrToastAt > 15000) {
+                    ocrToastAt = now
+                    main.post {
+                        Toast.makeText(
+                            this, "Model OCR lagi diunduh, tunggu sebentar",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                OcrModels.ensureDownloaded(this, lang)
             }
         }
 
@@ -395,6 +406,7 @@ class OverlayService : Service() {
         try { reader?.close() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}
         translators.values.forEach { it.close() }
+        recognizerList?.forEach { it.close() }
         worker.shutdownNow()
         if (::thread.isInitialized) thread.quitSafely()
         super.onDestroy()

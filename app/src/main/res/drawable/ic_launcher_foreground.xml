@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lensa bahasa: lingkaran lensa putih + titik fokus + aksen huruf. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,24 a30,30 0 1,0 0.01,0 M54,33 a21,21 0 1,1 -0.01,0" />
+    <path
+        android:fillColor="#6879EF"
+        android:pathData="M54,40 a14,14 0 1,0 0.01,0 M54,46 a8,8 0 1,1 -0.01,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,47 a7,7 0 1,0 0.01,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,70 l14,14 a4.5,4.5 0 1,1 -6.4,6.4 l-14,-14 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,18 a3.5,3.5 0 1,0 0.01,0" />
+</vector>
