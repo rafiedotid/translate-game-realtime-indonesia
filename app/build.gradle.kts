@@ -9,8 +9,8 @@ android {
         applicationId = "app.lensora"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         // Bahasa UI cuma Indonesia/Inggris, locale library lain dibuang.
         resourceConfigurations += listOf("en", "in")
     }

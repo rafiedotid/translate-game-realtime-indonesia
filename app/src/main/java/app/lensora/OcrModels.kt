@@ -13,15 +13,17 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 /** OCR unbundled: model diunduh Play services sekali, bukan nempel APK. */
 object OcrModels {
 
+    // OCR hanya Latin/Jepang/Korea/China; bahasa sumber lain memakai
+    // Latin (huruf Arab/Hindi/Thailand/dll jujur belum terbaca).
     fun recognizersFor(lang: String): List<TextRecognizer> = when (lang) {
         "ja" -> listOf(TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()))
         "ko" -> listOf(TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()))
-        "zh" -> listOf(TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()))
-        "en" -> listOf(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS))
-        else -> listOf(
+        "zh", "zh-CN", "zh-TW" -> listOf(TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()))
+        "auto" -> listOf(
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS),
             TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
         )
+        else -> listOf(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS))
     }
 
     /**
