@@ -12,9 +12,21 @@
             </intent-filter>
         </activity>
         <service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="mediaProjection" />
-        <!-- Model OCR unbundled: Play services mengunduhnya sekali. -->
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="ocr,ocr_japanese,ocr_korean,ocr_chinese" />
+        <!-- Mode Klik: AccessibilityService + takeScreenshot, tanpa
+             foreground service / notifikasi persisten. -->
+        <service
+            android:name=".LensoraAccessibilityService"
+            android:exported="true"
+            android:label="Lensora"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+        <!-- Tanpa DEPENDENCIES meta-data: model OCR hanya diunduh
+             seperlunya lewat ModuleInstall sesuai bahasa terpilih. -->
     </application>
 </manifest>

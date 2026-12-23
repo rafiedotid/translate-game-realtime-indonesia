@@ -116,18 +116,41 @@ class MainActivity : AppCompatActivity() {
             text = "Izinkan tampil di atas aplikasi lain"
             minHeight = 56.px()
             setOnClickListener {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
+                val mode = prefs.getString("mode", "click") ?: "click"
+                if (mode == "click" && Build.VERSION.SDK_INT >= 30) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } else {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
                     )
-                )
+                }
             }
         }
         statusCard.addView(permBtn)
         startBtn = MaterialButton(this).apply {
             text = "Mulai"; textSize = 18f; minHeight = 60.px()
             setOnClickListener {
+                val mode = prefs.getString("mode", "click") ?: "click"
+                if (mode == "click" && Build.VERSION.SDK_INT >= 30) {
+                    // Jalur utama mode Klik: AccessibilityService, tanpa
+                    // rekam layar dan tanpa notifikasi persisten.
+                    if (!accessibilityEnabled()) {
+                        status.text = "Aktifkan Lensora di Aksesibilitas, lalu kembali dan Mulai."
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        return@setOnClickListener
+                    }
+                    if (LensoraAccessibilityService.startFromApp()) {
+                        status.text = "Jalan. Buka game/manga/web-nya, ketuk tombol lensa."
+                        refreshUi()
+                        moveTaskToBack(true)
+                    } else {
+                        status.text = "Layanan aksesibilitas belum siap, tunggu sebentar lalu Mulai lagi."
+                    }
+                    return@setOnClickListener
+                }
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     status.text = "Izinkan dulu tampil di atas aplikasi lain."
                     refreshUi()
@@ -146,6 +169,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = 10.px() }
             setOnClickListener {
+                LensoraAccessibilityService.stopFromApp()
                 stopService(Intent(this@MainActivity, OverlayService::class.java))
                 status.text = "Berhenti."
                 Toast.makeText(this@MainActivity, "Translate berhenti", Toast.LENGTH_SHORT).show()
@@ -194,14 +218,14 @@ class MainActivity : AppCompatActivity() {
             )
         ))
         optCard.addView(TextView(this).apply {
-            text = "Online gagal/limit otomatis pindah ML Kit. Model diunduh sekali."
+            text = "Mesin online tidak mengunduh model. Model hanya diunduh bila memilih ML Kit."
             textSize = 12f; setPadding(0, 6.px(), 0, 0)
         })
         root.addView(card(optCard))
 
         root.addView(TextView(this).apply {
-            text = "Berhenti: tombol OFF, tekan lama tombol lensa, atau notifikasi. " +
-                "Tombol lensa diam 3 detik akan separuh sembunyi di tepi."
+            text = "Mode Klik tanpa notifikasi persisten. Berhenti: tombol OFF " +
+                "atau tekan lama tombol lensa. Tombol diam 3 detik separuh sembunyi di tepi."
             textSize = 13f; setPadding(0, 20.px(), 0, 0)
         })
         setContentView(ScrollView(this).apply { addView(root) })
@@ -219,7 +243,7 @@ class MainActivity : AppCompatActivity() {
             group.addView(Chip(this).apply {
                 text = labelText; isCheckable = true
                 isChecked = (prefs.getString(key, default) ?: default) == code
-                setOnClickListener { prefs.edit().putString(key, code).apply() }
+                setOnClickListener { prefs.edit().putString(key, code).apply(); refreshUi() }
             })
         }
         return group
@@ -274,15 +298,22 @@ class MainActivity : AppCompatActivity() {
      *  sudah beres disembunyikan. Dicek tiap aplikasi dibuka/difokuskan. */
     private fun refreshUi() {
         if (!::runStatus.isInitialized) return
-        val running = OverlayService.isRunning
+        val running = OverlayService.isRunning || LensoraAccessibilityService.isRunning
         runStatus.text = if (running) "● Jalan" else "● Berhenti"
         runStatus.setTextColor(
             android.graphics.Color.parseColor(if (running) "#188038" else "#80868B")
         )
         offBtn.visibility = if (running) View.VISIBLE else View.GONE
         startBtn.visibility = if (running) View.GONE else View.VISIBLE
-        permBtn.visibility =
-            if (Settings.canDrawOverlays(this)) View.GONE else View.VISIBLE
+        val mode = prefs.getString("mode", "click") ?: "click"
+        if (mode == "click" && Build.VERSION.SDK_INT >= 30) {
+            permBtn.text = "Aktifkan Lensora di Aksesibilitas"
+            permBtn.visibility = if (accessibilityEnabled()) View.GONE else View.VISIBLE
+        } else {
+            permBtn.text = "Izinkan tampil di atas aplikasi lain"
+            permBtn.visibility =
+                if (Settings.canDrawOverlays(this)) View.GONE else View.VISIBLE
+        }
         srcBtn.text = Languages.label(prefs.getString("lang", "auto") ?: "auto")
         dstBtn.text = Languages.label(prefs.getString("target", "id") ?: "id")
     }
@@ -290,6 +321,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUi()
+    }
+
+    private fun accessibilityEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabled.split(':').any {
+            it.equals("$packageName/${LensoraAccessibilityService::class.java.name}", true) ||
+                it.equals("$packageName/.LensoraAccessibilityService", true)
+        }
     }
 
     private fun ensureOcrModel(lang: String) {
